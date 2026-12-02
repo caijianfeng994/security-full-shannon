@@ -112,27 +112,68 @@ def context_for(snapshot, finding):
         matches = [name for name in snapshot["files"] if name == parts[0] or name.endswith("/" + parts[0]) or parts[0].endswith("/" + name)]
         if len(matches) == 1:
             explicit[matches[0]] = int(parts[1].split("-")[0]) if len(parts) > 1 else None
+    # Legacy reports also use bare CamelCase identifiers without backticks.
+    words = list(dict.fromkeys(words + re.findall(r"\b[A-Z][A-Za-z0-9_]{3,80}\b", blob)))[:80]
     ranked = []
+    definitions = {}
     for name, content in snapshot["files"].items():
-        score = (100 if name in explicit else 0) + sum(min(content.count(word), 4) for word in words)
+        clean = _code_only(content)
+        for match in re.finditer(r"(?m)^\s*(?:func\s+(?:\([^\n)]*\)\s*)?|(?:async\s+)?def\s+|(?:export\s+)?function\s+)([A-Za-z_]\w*)\s*\(", clean):
+            symbol = match.group(1)
+            definitions.setdefault(symbol, []).append((name, clean.count("\n", 0, match.start(1)) + 1))
+        score = (100 if name in explicit else 0) + sum(min((content if word.startswith("/") else clean).count(word), 4) for word in words)
+        # Implementations precede generated routing stubs unless explicitly requested.
+        if name.endswith((".pb.go", "_http.pb.go", ".generated.ts")) and name not in explicit: score *= 0.25
         if score: ranked.append((score, name))
     ranked.sort(key=lambda item: (-item[0], item[1]))
+    selected = [name for _, name in ranked[:8]]
+    extra_anchors = {}
+    # Include server/middleware composition when investigating auth boundaries.
+    if re.search(r"auth|permission|privilege|idor|鉴权|认证|权限", blob, re.I):
+        for name in snapshot["files"]:
+            if len(selected) >= 12: break
+            if re.search(r"(?:server/(?:http|grpc)|middleware/[^/]+)\.(?:go|py|ts|js)$", name) and name not in selected:
+                selected.append(name);extra_anchors.setdefault(name, []).append(1)
+    # Follow one lexical call hop to actual definitions. This is retrieval only,
+    # not proof of reachability, authorization or a valid graph edge.
+    for name in list(selected):
+        clean = _code_only(snapshot["files"][name])
+        lines = clean.splitlines()
+        hits = [i for i, line in enumerate(lines) if any(word in line for word in words)]
+        if explicit.get(name): hits.insert(0, explicit[name] - 1)
+        nearby = "\n".join("\n".join(lines[max(0, i-10):i+40]) for i in hits[:4])
+        for symbol in dict.fromkeys(re.findall(r"\b([A-Za-z_]\w{3,80})\s*\(", nearby)):
+            locations = definitions.get(symbol, [])
+            if len(locations) != 1: continue
+            target, line = locations[0]
+            if target not in selected and len(selected) < 12: selected.append(target)
+            if target in selected: extra_anchors.setdefault(target, []).append(line)
     slices, used, total = [], {}, 0
-    for _, name in ranked[:10]:
+    candidates = []
+    for name in selected:
         lines = snapshot["files"][name].splitlines()
         anchors = [explicit[name]] if explicit.get(name) else []
+        anchors += extra_anchors.get(name, [])
         anchors += [i + 1 for i, line in enumerate(lines) if any(word in line for word in words)]
-        if not anchors and name in explicit: anchors = [1]
-        last_end = 0
+        # Include declarations/imports needed for a compilable candidate patch.
+        anchors = anchors[:3] + [1] + anchors[3:]
+        windows = []
         for anchor in anchors:
-            start, end = max(1, anchor - 18), min(len(lines), anchor + 30)
-            if start <= last_end: continue
+            start, end = max(1, anchor - 16), min(len(lines), anchor + 62)
+            if any(a <= start and end <= b for a, b in windows): continue
+            if len(windows) >= 4: break
+            windows.append((start, end))
+        candidates.append((name, lines, windows))
+    # First give each file its best window before spending budget on extra context.
+    for window_index in range(4):
+        for name, lines, windows in candidates:
+            if window_index >= len(windows): continue
+            start, end = windows[window_index]
             snippet = "\n".join(f"{i}: {lines[i-1]}" for i in range(start, end + 1))
-            if total + len(snippet) > 45000: break
+            if len(snippet) > 16000 or total + len(snippet) > 45000: continue
             slices.append({"file_path": name, "start_line": start, "end_line": end, "text": snippet})
             used.setdefault(name, []).append((start, end))
-            total += len(snippet); last_end = end
-            if len(used[name]) >= 2: break
+            total += len(snippet)
     return {"snippets": slices, "allowed": used, "search_terms": words, "preferred_files": list(explicit)}
 
 

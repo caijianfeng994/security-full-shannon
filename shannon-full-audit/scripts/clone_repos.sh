@@ -5,6 +5,23 @@ set -euo pipefail
 
 GITLAB_HOST="${SHANNON_GITLAB_HOST:-}"
 BRANCH="${SHANNON_GIT_BRANCH:-}"
+ASKPASS_DIR=""
+trap 'if [[ -n "$ASKPASS_DIR" ]]; then rm -rf -- "$ASKPASS_DIR"; fi' EXIT
+# Cluster images need no SSH client/key when the platform injects a GitLab token.
+# Askpass keeps credentials out of the clone URL, process arguments and logs.
+if [[ -n "${GITLAB_PRIVATE_TOKEN:-}" ]]; then
+  ASKPASS_DIR="$(mktemp -d)"
+  cat > "$ASKPASS_DIR/askpass" <<'ASKPASS'
+#!/bin/sh
+case "$1" in
+  *Username*) printf '%s\n' oauth2 ;;
+  *Password*) printf '%s\n' "$GITLAB_PRIVATE_TOKEN" ;;
+  *) exit 1 ;;
+esac
+ASKPASS
+  chmod 700 "$ASKPASS_DIR/askpass"
+  export GIT_ASKPASS="$ASKPASS_DIR/askpass" GIT_TERMINAL_PROMPT=0
+fi
 
 usage() {
   cat <<EOF
@@ -51,8 +68,10 @@ for spec in "$@"; do
   slug="${spec//\//__}"
   target="${DEST}/${slug}"
   url="git@${GITLAB_HOST}:${spec}.git"
+  if [[ -n "$ASKPASS_DIR" ]]; then url="https://${GITLAB_HOST}/${spec}.git"; fi
   if [[ -d "${target}/.git" ]]; then
     echo "已存在，fetch: ${spec}"
+    if [[ -n "$ASKPASS_DIR" ]]; then git -C "$target" remote set-url origin "$url"; fi
     git -C "${target}" fetch --depth 1 origin
     if [[ -n "${BRANCH}" ]]; then
       git -C "${target}" checkout "${BRANCH}"

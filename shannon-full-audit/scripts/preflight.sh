@@ -21,7 +21,7 @@ if command -v docker >/dev/null 2>&1; then
     ok "Docker 已安装且 daemon 在运行"
   else
     bad "已安装 Docker，但 daemon 未运行"
-    hint "macOS: 打开 Docker Desktop 并等待状态变为 Running"
+    hint "macOS: 启动 OrbStack 或 Docker Desktop，检查 docker context 与 DOCKER_HOST/DOCKER_CONTEXT"
     hint "Linux: sudo systemctl start docker"
   fi
 else

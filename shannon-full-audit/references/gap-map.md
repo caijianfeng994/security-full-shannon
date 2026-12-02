@@ -14,12 +14,13 @@
 | 堆栈 / 错误信息泄露 | `error-handling-reviewer.md` | `go-review.md` | 中 |
 | ReDoS | `regex-analyzer.md` | 可并入资源耗尽 | 中 |
 | Auth / IDOR / SSRF 动态利用 | 本目录 Phase A `scripts/start.sh` | `shannon/` 报告 | 由 Shannon CLI 负责 |
+| 缓存/删除/业务逻辑 定向动态复现（单条漏洞 PoC 验证） | 本目录 Phase D `scripts/run_target_verify.sh` + `references/target-verify.md` | `target-verify/`（traffic/verdict/explanatory-note） | 高（靶机 PoC 复现） |
 
 ## 与 Shannon 范围分工
 
 - **不要**用白盒技能重复深挖已由 Shannon Exploited 的 SSRF/缺鉴权/IDOR，除非要补「源码根因定位」。
 - **要**把白盒重点放在 Shannon scope 外或需静态根因的类（资源耗尽、缓存、panic、业务逻辑、竞态）。
-- **P0 强制**：Phase B 必须写出非空的 `auth-middleware.md` 与 `cache-poisoning.md`（或「已排除」+ 证据行号）；合并报告不得省略这两栏。
+- **全量必交**：`full` 模式必须写出非空的 `auth-middleware.md`、`businesslogic-results.md`、`resource-exhaustion.md`、`cache-poisoning.md`、`go-review.md`。没有发现时写「本类未发现」和已读 vendor，不能省略文件。合并报告不得只保留认证和缓存两栏。
 
 ## 登记粒度
 

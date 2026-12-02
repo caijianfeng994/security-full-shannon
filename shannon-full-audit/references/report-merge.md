@@ -25,13 +25,16 @@
 | 类别 | Shannon | 白盒 | 备注 |
 |---|---|---|---|
 | 认证/授权/SSRF | | | 白盒：`auth-middleware.md` |
-| 业务逻辑/竞态 | | | |
-| 资源耗尽（含解压放大） | | | |
-| 缓存投毒 / 租户隔离 / 删除 | | | 白盒：`cache-poisoning.md`（P0 强制） |
+| 业务逻辑/竞态 | | | 白盒：`businesslogic-results.md` |
+| 资源耗尽（含解压放大） | | | 白盒：`resource-exhaustion.md` |
+| 缓存投毒 / 租户隔离 / 删除 | | | 白盒：`cache-poisoning.md` |
+| Go / 错误 / ReDoS | | | 白盒：`go-review.md` |
 
-## A. 动态已证实（Shannon）
+## A. 动态已证实（Shannon，仅本轮 deliverables）
 | 编号 | 标题 | 严重程度 | 证据摘要 |
 |---|---|---|---|
+
+上一轮 evidence 不要放进 A 栏。需要保留时另起「历史动态证据」并标明未对本轮源码复验。
 
 ## B. 白盒候选
 | 编号 | 标题 | 严重程度 | 来源 | 置信度 | 文件 |
@@ -42,13 +45,20 @@
 - …
 
 ## D. 明确未覆盖
-- 仅当某 P0 步骤无法完成时填写，并写已读 vendor 与排除证据
+- 不能用本栏代替缺失的白盒文件。五份报告都已非空后，才可记录某条路径读完 vendor 仍无法判断的原因。
+
+## E. 靶机验证（Phase D，PoC 定向复现）
+| 编号 | 标题 | 靶机 verdict | 关键证据 | 产物路径 |
+|---|---|---|---|---|
+（verdict 取自 `target-verify/verdict.json` 的 `overall`：passed/failed；关键证据摘 exploit+warmup 的 md5/size/isOK）
 ```
 
-## 入库提示（可选）
+## 入库
 
-若需写入平台 `pentest_vulnerabilities`：
+写入平台 `pentest_vulnerabilities` 时，Shannon 报告和 B 栏都要登记：
 
 - Shannon 条：`poc_verify_status=passed`（已利用），`scan_engine=Shannon`
-- 白盒条：`poc_verify_status=unverified`，`scan_engine=shannon-full-audit-whitebox`，`factors` 中保留 `source` / `confidence`
+- 白盒条：B 栏每一行一条，`poc_verify_status=unverified`，`scan_engine=shannon-full-audit-whitebox`，`factors` 中保留 `source` / `confidence`
+- 靶机验证条（E 栏）：`poc_verify_status=passed`（verdict=passed）或 `failed`（verdict=failed），`scan_engine=shannon-full-audit-target-verify`，`factors` 中保留 `target_url` / `verdict` / 产物路径
+- 平台导入工具同时读取 `Security-Assessment-Report.md` 与 `whitebox/merged-report.md` 的 B 栏；编号重复时保留 Shannon 条目
 - **粒度**：一 sink / 一函数一条；勿将多个 IDOR 或缓存问题合并为单条大类

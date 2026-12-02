@@ -8,8 +8,21 @@ Phase B 定位发现后读取本规范。此阶段只读本次任务源码和已
 - 从真实危险操作向上检查调用者、参数传递与控制分支。只有确实来自外部可控输入才标 `source`；配置或内部调用不能默认当成攻击者输入。
 - 每个节点都要定位相对文件路径和 1-based 行号。最多 40 个节点；单个代码范围最多 80 行且 16,000 字符。
 - 每条连接都要提供源码证据位置，最多 12 行。`call` 边的证据中必须出现目标函数调用；`data_flow`、`control_flow`、`blocked` 保留真实的传值、分支或阻断证据。
-- 不确定调用关系就省略连接并说明。仅确认单点时只交付一个 `sink`/`control` 节点，说明“未确认上游链”。无法确认单点就登记 blocked 原因，不产出假图。
+- 不确定调用关系就省略连接并说明。片段里确实只有一个位置时，只交付一个节点并说明“未确认上游链”。无法确认单点就登记 blocked 原因，不产出假图。
+- 已核对窗口里有多条语句时必须拆节点，禁止收成「入口 + 汇聚点」两格。拆分规则见下一节。没有出现在片段中的路由注册、被调函数体、鉴权实现不要补节点。
 - 节点 `code` 由程序从对应源码快照读取；如手动传入代码，必须逐字匹配。不得用模型改写或伪造的代码填充。
+
+## 按已核对源码拆节点
+
+后续每条漏洞都按本节拆。只拆片段里已经出现的行，不为了把图画长而发明调用。
+
+- `source` 只覆盖入口本身，例如中间件注册的起始部分。不要把后面的逐项调用包进同一个节点。
+- 每个中间调用、中间件注册、请求字段读取单独作为 `step`。一行一个调用时，该节点的 `line` 与 `end_line` 就是这一行。
+- `sink` 只标真正的危险调用行，函数名写被调用的函数。包住这次调用的外层函数是它前面的 `step`，不要把外层函数标成汇聚点。
+- 同一窗口里的失败返回、空结果返回是叶子 `control`，从危险调用连出，边的 `kind` 为 `control_flow`。这不是安全阻断，不要标成 `terminal`。
+- `terminal` 只用于确实拦住漏洞路径的分支，例如鉴权失败提前返回、未命中条件就不再进入危险调用。对应边使用 `blocked`。
+- 同一文件内的顺序传递用 `data_flow`。`call` 仅当证据行里真实出现被调函数。跨文件且证据行没有直接调用时仍用 `data_flow`，`label` 写明这不是直接调用。
+- 叶子 `control` 不继续往下连。主链在 `sink` 结束。
 
 ## 输出格式
 
@@ -23,11 +36,16 @@ Phase B 定位发现后读取本规范。此阶段只读本次任务源码和已
       "attack_flow": {
         "summary": "只陈述已从源码确认的路径及未确认部分",
         "nodes": [
-          {"id":"entry","kind":"source","label":"入口函数","function":"Entry","file_path":"相对源码文件","line":1,"end_line":8,"description":"已确认的输入来源"},
-          {"id":"sink","kind":"sink","label":"危险操作","function":"Sink","file_path":"相对源码文件","line":12,"end_line":18,"description":"已确认的操作"}
+          {"id":"entry","kind":"source","label":"入口","function":"Entry","file_path":"相对源码文件","line":48,"end_line":57,"description":"只含入口本身"},
+          {"id":"check","kind":"step","label":"参数校验","function":"Validate","file_path":"相对源码文件","line":58,"end_line":58,"description":"独立的传播调用"},
+          {"id":"read","kind":"step","label":"读取请求参数","function":"Handler","file_path":"相对源码文件","line":70,"end_line":71,"description":"外层函数只保留取参"},
+          {"id":"danger","kind":"sink","label":"危险调用","function":"Danger","file_path":"相对源码文件","line":79,"end_line":79,"description":"汇聚点是调用行"},
+          {"id":"fail","kind":"control","label":"调用失败返回","function":"Handler","file_path":"相对源码文件","line":80,"end_line":81,"description":"叶子控制流，不是安全阻断"}
         ],
         "edges": [
-          {"source":"entry","target":"sink","kind":"call","label":"真实调用","evidence":{"file_path":"调用方相对文件","line":5,"end_line":5}}
+          {"source":"entry","target":"check","kind":"data_flow","label":"进入下一步","evidence":{"file_path":"相对源码文件","line":58,"end_line":58}},
+          {"source":"read","target":"danger","kind":"data_flow","label":"传入危险调用","evidence":{"file_path":"相对源码文件","line":79,"end_line":79}},
+          {"source":"danger","target":"fail","kind":"control_flow","label":"失败直接返回","evidence":{"file_path":"相对源码文件","line":80,"end_line":81}}
         ]
       }
     }
@@ -95,3 +113,15 @@ python "$SKILL_DIR/scripts/attack_flow_artifacts.py" --source 本次源码目录
 独立交付时使用相同校验脚本，选择 `--kind review` 或 `--kind patch`；默认 `--kind evidence`。补丁校验需要已安装 Git。平台负责生成时间、来源、摘要、真实代码及验证元数据，不信任客户端声明的“检查通过”。
 
 平台历史任务入口可选择补全全部详情，也可在三个 Tab 单独生成；重新生成失败应保留此前有效结果。模型超时时只保存明确的证据不足/补丁受阻说明，不假造报告或 Diff，不把任务执行成功当作风险已确认。
+
+
+## 上下文不足与输出失败的处理
+
+平台和本技能共用 `scripts/attack_flow_artifacts.py` 的检索实现：优先真实实现和显式文件位置，跟进一跳唯一函数定义；鉴权发现补充服务入口和中间件组合。最多 12 文件、每文件 4 个窗口、每窗口 79 行，总计 45000 字符；检索结果本身不构成调用或漏洞证明。被过滤、缺失或超出预算的文件不能假定已读。
+
+手工执行本技能时，若模型提示缺少上下文，先在本次源码快照内核对具体函数定义、调用方、鉴权入口和 import，再生成结构化产物；不能用报告主张代替源代码。禁止为补齐页面而制造调用边、确定性裁决或补丁。平台详情模型对临时网关错误、输出截断和非法 JSON 提供有限重试；输出截断不得拼接成伪完整 JSON。达到预算仍失败时保存明确原因，保留已有有效产物。
+
+
+### 平台拆分生成入口
+
+平台“详情补全”在整体输出截断并用尽重试后，按源码片段、审查维度和统一补丁计划拆分；子结果经同一源码验证器校验后单独保存检查点。前端可恢复未完成部分；源码摘要、生成输入或模型配置变化时不能复用旧任务。补丁需要全部计划文件完成并通过合并适用性检查，失败时保留检查点和明确阻塞原因。平台外仍按本规范交付完整 JSON，并用脚本校验；校验脚本本身不发起模型生成。
